@@ -1,0 +1,268 @@
+openapi: 3.0.3
+info:
+  title: Furniture LifeCycle Platform REST API
+  description: >
+    Unified REST API for full furniture lifecycle management — connecting Customers, Verified NGOs, Industrial Recyclers, Certified Eco-Disposal Partners, and Platform Admins to divert furniture from landfills.
+  version: 1.0.0
+  contact:
+    name: Antigravity AI Engineering
+    email: api@furniturelifecycle.org
+
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local Development Server
+
+paths:
+  /auth/register:
+    post:
+      summary: Register User or Partner Account
+      description: Creates a user account. Partner accounts (NGO, RECYCLER, DISPOSAL_PARTNER) are placed in PENDING verification status.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          description: Validation error or duplicate email
+
+  /auth/login:
+    post:
+      summary: User Login
+      description: Authenticates user credentials and issues JWT Access & Refresh Tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Invalid email or password
+
+  /auth/me:
+    get:
+      summary: Get Current User Profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Profile retrieved successfully
+
+  /furniture:
+    post:
+      summary: Create Furniture Listing
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFurnitureRequest'
+      responses:
+        '201':
+          description: Listing created cleanly
+
+    get:
+      summary: Get All Listings (General)
+      responses:
+        '200':
+          description: Active listings feed
+
+  /furniture/browse-buy:
+    get:
+      summary: Browse & Buy Marketplace Feed
+      description: Strictly filters actionType: SELL listings. Excludes DONATE, RECYCLE, DISPOSE.
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: condition
+          in: query
+          schema:
+            type: string
+        - name: minPrice
+          in: query
+          schema:
+            type: number
+        - name: maxPrice
+          in: query
+          schema:
+            type: number
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: SELL channel marketplace listings
+
+  /donations:
+    get:
+      summary: Verified NGO Donation Feed
+      description: Accessible ONLY to VERIFIED NGOs and Admins. PENDING NGOs return HTTP 403.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Available DONATE channel listings
+        '403':
+          description: Forbidden - Unverified Partner
+
+  /donations/claim/{id}:
+    post:
+      summary: Claim Donation Item & Issue 80G Receipt
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Item claimed & 80G Tax Receipt generated
+        '403':
+          description: Forbidden - Unverified Partner
+
+  /recycling:
+    get:
+      summary: Industrial Recycling Feed
+      description: Accessible ONLY to VERIFIED Recyclers. Supports materialType filtering (wood, metal, upholstery, mixed).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: materialType
+          in: query
+          schema:
+            type: string
+            enum: [wood, metal, upholstery, mixed]
+      responses:
+        '200':
+          description: RECYCLE channel material listings
+        '403':
+          description: Forbidden - Unverified Partner
+
+  /disposal:
+    get:
+      summary: Certified Eco-Disposal Feed
+      description: Accessible ONLY to VERIFIED Disposal Partners. Includes physical hazard & bulk handling flags.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: DISPOSE channel tasks
+        '403':
+          description: Forbidden - Unverified Partner
+
+  /payments/create-order:
+    post:
+      summary: Create Razorpay Escrow Order
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Razorpay sandbox order created
+
+  /payments/verify:
+    post:
+      summary: Verify HMAC Signature & Lock Funds in Escrow
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Payment verified and locked in ESCROW_HOLD
+
+  /admin/analytics:
+    get:
+      summary: Global Sustainability Impact Analytics
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Platform impact totals (landfill weight diverted, CO2 saved, completion rates)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    RegisterRequest:
+      type: object
+      required:
+        - name: email
+        - password
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+        password:
+          type: string
+        role:
+          type: string
+          enum: [CUSTOMER, NGO, RECYCLER, DISPOSAL_PARTNER, ADMIN]
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+
+    AuthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            accessToken:
+              type: string
+
+    CreateFurnitureRequest:
+      type: object
+      required:
+        - title
+        - category
+        - description
+        - condition
+        - actionType
+      properties:
+        title:
+          type: string
+        category:
+          type: string
+        description:
+          type: string
+        condition:
+          type: string
+        actionType:
+          type: string
+          enum: [SELL, DONATE, RECYCLE, DISPOSE]
+        price:
+          type: number

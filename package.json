@@ -1,0 +1,18 @@
+{
+  "name": "furniture-lifecycle-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A platform for the full lifecycle of furniture: Buy/Sell, Verified Donation, Recycling, and Disposal.",
+  "scripts": {
+    "dev": "concurrently \"npm run dev --prefix client\" \"npm run dev --prefix server\"",
+    "dev:client": "npm run dev --prefix client",
+    "dev:server": "npm run dev --prefix server",
+    "install:all": "npm install && npm install --prefix client && npm install --prefix server",
+    "lint": "eslint client server",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "prettier": "^3.2.5"
+  }
+}
