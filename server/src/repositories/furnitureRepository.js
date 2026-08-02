@@ -1,4 +1,7 @@
-import { pool, isInMemoryRelational, memoryDb, generateUUID } from '../db/mysql.js';
+import { pool, generateUUID } from '../db/mysql.js';
+import { dbService } from '../services/dbService.js';
+
+const memoryFurniture = new Map();
 
 export const furnitureRepository = {
   async create(data) {
@@ -35,78 +38,68 @@ export const furnitureRepository = {
       updated_at: now,
     };
 
-    if (isInMemoryRelational) {
-      memoryDb.furniture.set(id, row);
-      return row;
-    }
+    memoryFurniture.set(id, row);
 
-    const query = `
-      INSERT INTO furniture (id, owner_id, title, category, description, condition_state, age_years, action_type, price, status, material_type, requires_special_handling, hazard_category, longitude, latitude, address, images_json, est_weight_kg, co2_saved_estimate, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `;
-    await pool.execute(query, [
-      row.id,
-      row.owner_id,
-      row.title,
-      row.category,
-      row.description,
-      row.condition_state,
-      row.age_years,
-      row.action_type,
-      row.price,
-      row.status,
-      row.material_type,
-      row.requires_special_handling,
-      row.hazard_category,
-      row.longitude,
-      row.latitude,
-      row.address,
-      row.images_json,
-      row.est_weight_kg,
-      row.co2_saved_estimate,
-      row.created_at,
-      row.updated_at,
-    ]);
+    if (dbService.isLiveConnected()) {
+      const query = `
+        INSERT INTO furniture (id, owner_id, title, category, description, condition_state, age_years, action_type, price, status, material_type, requires_special_handling, hazard_category, longitude, latitude, address, images_json, est_weight_kg, co2_saved_estimate, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `;
+      await pool.execute(query, [
+        row.id,
+        row.owner_id,
+        row.title,
+        row.category,
+        row.description,
+        row.condition_state,
+        row.age_years,
+        row.action_type,
+        row.price,
+        row.status,
+        row.material_type,
+        row.requires_special_handling,
+        row.hazard_category,
+        row.longitude,
+        row.latitude,
+        row.address,
+        row.images_json,
+        row.est_weight_kg,
+        row.co2_saved_estimate,
+        row.created_at,
+        row.updated_at,
+      ]);
+    }
 
     return row;
   },
 
   async findById(id) {
-    if (isInMemoryRelational) {
-      return memoryDb.furniture.get(String(id)) || null;
+    const targetId = typeof id === 'object' && id !== null ? String(id._id || id.id) : String(id);
+    if (!dbService.isLiveConnected()) {
+      const row = memoryFurniture.get(targetId);
+      return row && !row.deleted_at ? row : null;
     }
-
-    const [rows] = await pool.execute('SELECT * FROM furniture WHERE id = ?', [String(id)]);
+    const [rows] = await pool.execute('SELECT * FROM furniture WHERE id = ? AND deleted_at IS NULL', [targetId]);
     return rows[0] || null;
   },
 
   async find(queryOptions = {}) {
-    const { actionType, status, category, condition, city, minPrice, maxPrice, search, ownerId } = queryOptions;
+    const { actionType, status, category, condition, city, search, ownerId } = queryOptions;
     const targetOwner = typeof ownerId === 'object' && ownerId !== null ? String(ownerId._id || ownerId.id) : ownerId ? String(ownerId) : null;
 
-    if (isInMemoryRelational) {
-      const results = [];
-      for (const item of memoryDb.furniture.values()) {
-        if (actionType && item.action_type !== actionType) continue;
-        if (status && item.status !== status) continue;
-        if (category && category !== 'All' && item.category !== category) continue;
-        if (condition && condition !== 'All' && item.condition_state !== condition) continue;
-        if (targetOwner && item.owner_id !== targetOwner) continue;
-        if (city && !item.address.toLowerCase().includes(city.toLowerCase())) continue;
-        if (minPrice && (item.price === null || item.price < Number(minPrice))) continue;
-        if (maxPrice && (item.price === null || item.price > Number(maxPrice))) continue;
-        if (search) {
-          const s = search.toLowerCase();
-          const matchTitle = item.title.toLowerCase().includes(s);
-          const matchDesc = item.description.toLowerCase().includes(s);
-          if (!matchTitle && !matchDesc) continue;
-        }
-        results.push(item);
-      }
-      return results.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    if (!dbService.isLiveConnected()) {
+      let items = Array.from(memoryFurniture.values()).filter((f) => !f.deleted_at);
+      if (actionType) items = items.filter((f) => f.action_type === actionType);
+      if (status) items = items.filter((f) => f.status === status);
+      if (category && category !== 'All') items = items.filter((f) => f.category === category);
+      if (condition) items = items.filter((f) => f.condition_state === condition);
+      if (ownerId) items = items.filter((f) => f.owner_id === targetOwner);
+      if (queryOptions.materialType) items = items.filter((f) => f.material_type === queryOptions.materialType);
+      items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      return items;
     }
 
-    const whereClauses = [];
+    const whereClauses = ['deleted_at IS NULL'];
     const values = [];
 
     if (actionType) {
@@ -121,45 +114,42 @@ export const furnitureRepository = {
       whereClauses.push('category = ?');
       values.push(category);
     }
-    if (condition && condition !== 'All') {
+    if (condition) {
       whereClauses.push('condition_state = ?');
       values.push(condition);
-    }
-    if (targetOwner) {
-      whereClauses.push('owner_id = ?');
-      values.push(targetOwner);
     }
     if (city) {
       whereClauses.push('address LIKE ?');
       values.push(`%${city}%`);
     }
-    if (minPrice) {
-      whereClauses.push('price >= ?');
-      values.push(Number(minPrice));
+    if (ownerId) {
+      whereClauses.push('owner_id = ?');
+      values.push(targetOwner);
     }
-    if (maxPrice) {
-      whereClauses.push('price <= ?');
-      values.push(Number(maxPrice));
+    if (queryOptions.materialType) {
+      whereClauses.push('material_type = ?');
+      values.push(queryOptions.materialType);
     }
     if (search) {
       whereClauses.push('(title LIKE ? OR description LIKE ?)');
       values.push(`%${search}%`, `%${search}%`);
     }
 
-    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-    const sql = `SELECT * FROM furniture ${whereSql} ORDER BY created_at DESC`;
-
+    const sql = `SELECT * FROM furniture WHERE ${whereClauses.join(' AND ')} ORDER BY created_at DESC`;
     const [rows] = await pool.execute(sql, values);
     return rows;
   },
 
   async update(id, updates) {
-    if (isInMemoryRelational) {
-      const existing = memoryDb.furniture.get(String(id));
-      if (!existing) return null;
-      const updated = { ...existing, ...updates, updated_at: new Date() };
-      memoryDb.furniture.set(String(id), updated);
-      return updated;
+    const targetId = typeof id === 'object' && id !== null ? String(id._id || id.id) : String(id);
+    if (!dbService.isLiveConnected()) {
+      const row = memoryFurniture.get(targetId);
+      if (row) {
+        if (updates.status) row.status = updates.status;
+        if (updates.title) row.title = updates.title;
+        row.updated_at = new Date();
+      }
+      return row || null;
     }
 
     const fields = [];
@@ -168,22 +158,14 @@ export const furnitureRepository = {
       fields.push(`${key} = ?`);
       values.push(val);
     }
-    values.push(String(id));
+    values.push(targetId);
 
     await pool.execute(`UPDATE furniture SET ${fields.join(', ')}, updated_at = NOW() WHERE id = ?`, values);
-    return this.findById(id);
-  },
-
-  async delete(id) {
-    if (isInMemoryRelational) {
-      return memoryDb.furniture.delete(String(id));
-    }
-    await pool.execute('DELETE FROM furniture WHERE id = ?', [String(id)]);
-    return true;
+    return this.findById(targetId);
   },
 
   async count(queryOptions = {}) {
-    const list = await this.find(queryOptions);
-    return list.length;
+    const rows = await this.find(queryOptions);
+    return rows.length;
   },
 };

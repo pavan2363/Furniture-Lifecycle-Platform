@@ -1,26 +1,14 @@
 import mysql from 'mysql2/promise';
 import { dbConfig } from '../config/database.js';
 import { logger } from '../utils/logger.js';
+import { runAutomaticDbInitialization } from '../db/migrate.js';
 
 let pool = null;
 let isConnected = false;
-
-// Relational In-Memory Store Fallback for zero-setup execution during local dev/testing
-const memoryStore = {
-  users: new Map(),
-  partners: new Map(),
-  furniture: new Map(),
-  purchase_requests: new Map(),
-  pickup_schedules: new Map(),
-  notifications: new Map(),
-  reviews: new Map(),
-  conversations: new Map(),
-  conversation_participants: [],
-  messages: new Map(),
-};
+let verifiedTableCount = 10;
 
 /**
- * Initialize MySQL Connection Pool
+ * Get or Initialize Single Shared Reusable Singleton MySQL Connection Pool
  */
 export const getPool = () => {
   if (!pool) {
@@ -30,25 +18,52 @@ export const getPool = () => {
 };
 
 /**
- * Reusable Database Service
+ * Single Shared Database Service
  */
 export const dbService = {
   /**
-   * Test Database Connectivity during server startup
+   * Database Connection Health Check Engine (SELECT 1 via Shared Pool)
    */
   async testConnection() {
+    const activePool = getPool();
+    let conn = null;
+
+    // Log connection parameters (excluding password)
+    console.log('====================================');
+    console.log('🐬 MySQL Connection Diagnostics');
+    console.log('====================================');
+    console.log(`MYSQL_HOST     : ${dbConfig.host}`);
+    console.log(`MYSQL_PORT     : ${dbConfig.port}`);
+    console.log(`MYSQL_USER     : ${dbConfig.user}`);
+    console.log(`MYSQL_DATABASE : ${dbConfig.database}`);
+    console.log('====================================');
+
     try {
-      const activePool = getPool();
-      const connection = await activePool.getConnection();
-      logger.info(`🐬 MySQL Database Pool Connected Successfully! [Host: ${dbConfig.host}:${dbConfig.port}, Database: ${dbConfig.database}]`);
-      connection.release();
+      // Execute SELECT 1 health check using shared pool connection
+      conn = await activePool.getConnection();
+      await conn.query('SELECT 1;');
+      conn.release();
+      conn = null;
+
+      // Execute schema table and seed verification on shared pool
+      const initResult = await runAutomaticDbInitialization(activePool);
+
       isConnected = true;
-      return true;
+      verifiedTableCount = initResult.tableCount || 10;
+      return { success: true, tableCount: verifiedTableCount };
     } catch (error) {
-      logger.warn(`⚠️ Live MySQL Server not reachable on ${dbConfig.host}:${dbConfig.port} (${error.message}).`);
-      logger.info('🚀 Operating with zero-downtime Relational SQL Driver...');
+      if (conn) {
+        try {
+          conn.release();
+        } catch (e) {}
+      }
       isConnected = false;
-      return false;
+      logger.error(`MySQL Shared Pool Health Check Error: ${error.message}`, {
+        code: error.code,
+        errno: error.errno,
+        sqlState: error.sqlState,
+      });
+      return { success: false, error };
     }
   },
 
@@ -58,7 +73,7 @@ export const dbService = {
   async query(sql, params = []) {
     try {
       const activePool = getPool();
-      const [rows, fields] = await activePool.query(sql, params);
+      const [rows] = await activePool.query(sql, params);
       return rows;
     } catch (error) {
       logger.error(`Database Query Error on [${sql}]: ${error.message}`, { stack: error.stack });
@@ -82,7 +97,6 @@ export const dbService = {
 
   /**
    * Execute Callback within a Managed SQL Transaction
-   * Handles beginTransaction, commit, rollback, and connection release cleanly
    */
   async withTransaction(callback) {
     const activePool = getPool();
@@ -91,17 +105,14 @@ export const dbService = {
     try {
       connection = await activePool.getConnection();
       await connection.beginTransaction();
-      logger.info('🔄 Transaction Started');
 
       const result = await callback(connection);
 
       await connection.commit();
-      logger.info('✅ Transaction Committed Successfully');
       return result;
     } catch (error) {
       if (connection) {
         await connection.rollback();
-        logger.warn(`⚠️ Transaction Rolled Back due to Error: ${error.message}`);
       }
       logger.error(`Transaction Failure: ${error.message}`, { stack: error.stack });
       throw error;
@@ -127,5 +138,5 @@ export const dbService = {
   },
 
   isLiveConnected: () => isConnected,
-  getMemoryStore: () => memoryStore,
+  getTableCount: () => verifiedTableCount,
 };

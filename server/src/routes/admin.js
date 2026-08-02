@@ -2,11 +2,10 @@ import express from 'express';
 import {
   getPendingPartners,
   reviewPartnerAccreditation,
-  getAllListingsAdmin,
-  moderateListing,
-  getUsersAdmin,
   toggleUserSuspension,
-  getGlobalAnalytics,
+  getAnalytics,
+  getEmailLogs,
+  resendFailedEmail,
 } from '../controllers/adminController.js';
 import { protect, authorize } from '../middleware/auth.js';
 
@@ -18,12 +17,11 @@ router.use(protect, authorize('ADMIN'));
 router.get('/partners/pending', getPendingPartners);
 router.patch('/partners/:id/review', reviewPartnerAccreditation);
 
-router.get('/listings', getAllListingsAdmin);
-router.patch('/listings/:id/moderate', moderateListing);
-
-router.get('/users', getUsersAdmin);
 router.patch('/users/:id/suspend', toggleUserSuspension);
+router.get('/analytics', getAnalytics);
 
-router.get('/analytics', getGlobalAnalytics);
+// Phase 9: Admin Email Audit Logs & Resend
+router.get('/email-logs', getEmailLogs);
+router.post('/email-logs/:id/resend', resendFailedEmail);
 
 export default router;

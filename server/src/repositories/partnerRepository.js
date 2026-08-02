@@ -1,94 +1,104 @@
-import { pool, isInMemoryRelational, memoryDb, generateUUID } from '../db/mysql.js';
+import { pool, generateUUID } from '../db/mysql.js';
+import { dbService } from '../services/dbService.js';
+
+const memoryPartners = new Map();
 
 export const partnerRepository = {
-  async create(partnerData) {
-    const id = partnerData._id || partnerData.id || generateUUID();
+  async create(data) {
+    const id = data._id || data.id || generateUUID();
     const now = new Date();
-    const partnerRow = {
+
+    const rawUserId = data.userId || data.user_id;
+    const userId = typeof rawUserId === 'object' && rawUserId !== null ? String(rawUserId._id || rawUserId.id) : String(rawUserId);
+
+    const docs = Array.isArray(data.documents) ? JSON.stringify(data.documents) : null;
+    const categories = Array.isArray(data.acceptedCategories) ? JSON.stringify(data.acceptedCategories) : null;
+
+    const row = {
       id,
-      user_id: String(partnerData.userId || partnerData.user_id),
-      partner_type: partnerData.partnerType || partnerData.partner_type,
-      organization_name: partnerData.organizationName || partnerData.organization_name,
-      registration_number: partnerData.registrationNumber || partnerData.registration_number,
-      tax_exemption_no: partnerData.taxExemptionNo || partnerData.tax_exemption_no || null,
-      verification_status: partnerData.verificationStatus || partnerData.verification_status || 'PENDING',
-      verification_notes: partnerData.verificationNotes || partnerData.verification_notes || null,
-      service_radius_km: partnerData.serviceRadiusKm || 25,
-      accepted_categories: JSON.stringify(partnerData.acceptedCategories || []),
-      documents_json: JSON.stringify(partnerData.documents || []),
+      user_id: userId,
+      partner_type: data.partnerType || data.partner_type,
+      organization_name: data.organizationName || data.organization_name,
+      registration_number: data.registrationNumber || data.registration_number,
+      tax_exemption_no: data.taxExemptionNo || data.tax_exemption_no || null,
+      verification_status: data.verificationStatus || data.verification_status || 'PENDING',
+      verification_notes: data.verificationNotes || data.verification_notes || null,
+      service_radius_km: Number(data.serviceRadiusKm || data.service_radius_km || 25),
+      accepted_categories: categories,
+      documents_json: docs,
       created_at: now,
       updated_at: now,
     };
 
-    if (isInMemoryRelational) {
-      memoryDb.partners.set(id, partnerRow);
-      return partnerRow;
+    memoryPartners.set(id, row);
+
+    if (dbService.isLiveConnected()) {
+      const query = `
+        INSERT INTO partners (id, user_id, partner_type, organization_name, registration_number, tax_exemption_no, verification_status, verification_notes, service_radius_km, accepted_categories, documents_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `;
+      await pool.execute(query, [
+        row.id,
+        row.user_id,
+        row.partner_type,
+        row.organization_name,
+        row.registration_number,
+        row.tax_exemption_no,
+        row.verification_status,
+        row.verification_notes,
+        row.service_radius_km,
+        row.accepted_categories,
+        row.documents_json,
+        row.created_at,
+        row.updated_at,
+      ]);
     }
 
-    const query = `
-      INSERT INTO partners (id, user_id, partner_type, organization_name, registration_number, tax_exemption_no, verification_status, verification_notes, service_radius_km, accepted_categories, documents_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `;
-    await pool.execute(query, [
-      partnerRow.id,
-      partnerRow.user_id,
-      partnerRow.partner_type,
-      partnerRow.organization_name,
-      partnerRow.registration_number,
-      partnerRow.tax_exemption_no,
-      partnerRow.verification_status,
-      partnerRow.verification_notes,
-      partnerRow.service_radius_km,
-      partnerRow.accepted_categories,
-      partnerRow.documents_json,
-      partnerRow.created_at,
-      partnerRow.updated_at,
-    ]);
-
-    return partnerRow;
+    return row;
   },
 
   async findByUserId(userId) {
-    if (isInMemoryRelational) {
-      for (const partner of memoryDb.partners.values()) {
-        if (partner.user_id === String(userId)) return partner;
+    const targetUserId = typeof userId === 'object' && userId !== null ? String(userId._id || userId.id) : String(userId);
+    if (!dbService.isLiveConnected()) {
+      for (const p of memoryPartners.values()) {
+        if (p.user_id === targetUserId) return p;
       }
       return null;
     }
-
-    const [rows] = await pool.execute('SELECT * FROM partners WHERE user_id = ?', [String(userId)]);
+    const [rows] = await pool.execute('SELECT * FROM partners WHERE user_id = ?', [targetUserId]);
     return rows[0] || null;
   },
 
   async findById(id) {
-    if (isInMemoryRelational) {
-      return memoryDb.partners.get(String(id)) || null;
+    const targetId = typeof id === 'object' && id !== null ? String(id._id || id.id) : String(id);
+    if (!dbService.isLiveConnected()) {
+      for (const p of memoryPartners.values()) {
+        if (p.id === targetId || p.user_id === targetId) return p;
+      }
+      return null;
     }
-
-    const [rows] = await pool.execute('SELECT * FROM partners WHERE id = ?', [String(id)]);
+    const [rows] = await pool.execute('SELECT * FROM partners WHERE id = ? OR user_id = ?', [targetId, targetId]);
     return rows[0] || null;
   },
 
   async findPending() {
-    if (isInMemoryRelational) {
-      const list = [];
-      for (const p of memoryDb.partners.values()) {
-        if (p.verification_status === 'PENDING') list.push(p);
-      }
-      return list;
+    if (!dbService.isLiveConnected()) {
+      return Array.from(memoryPartners.values()).filter((p) => p.verification_status === 'PENDING');
     }
-
-    const [rows] = await pool.execute('SELECT * FROM partners WHERE verification_status = "PENDING" ORDER BY created_at DESC');
+    const [rows] = await pool.execute("SELECT * FROM partners WHERE verification_status = 'PENDING' ORDER BY created_at DESC");
     return rows;
   },
 
   async update(id, updates) {
-    if (isInMemoryRelational) {
-      const existing = memoryDb.partners.get(String(id));
-      if (!existing) return null;
-      const updated = { ...existing, ...updates, updated_at: new Date() };
-      memoryDb.partners.set(String(id), updated);
-      return updated;
+    const targetId = typeof id === 'object' && id !== null ? String(id._id || id.id) : String(id);
+    if (!dbService.isLiveConnected()) {
+      const p = await this.findById(targetId);
+      if (p) {
+        if (updates.verification_status) p.verification_status = updates.verification_status;
+        if (updates.verification_notes) p.verification_notes = updates.verification_notes;
+        p.updated_at = new Date();
+      }
+      return p || null;
     }
 
     const fields = [];
@@ -97,22 +107,17 @@ export const partnerRepository = {
       fields.push(`${key} = ?`);
       values.push(val);
     }
-    values.push(String(id));
+    values.push(targetId, targetId);
 
-    await pool.execute(`UPDATE partners SET ${fields.join(', ')}, updated_at = NOW() WHERE id = ?`, values);
-    return this.findById(id);
+    await pool.execute(`UPDATE partners SET ${fields.join(', ')}, updated_at = NOW() WHERE id = ? OR user_id = ?`, values);
+    return this.findById(targetId);
   },
 
   async countVerified() {
-    if (isInMemoryRelational) {
-      let count = 0;
-      for (const p of memoryDb.partners.values()) {
-        if (p.verification_status === 'VERIFIED') count++;
-      }
-      return count;
+    if (!dbService.isLiveConnected()) {
+      return Array.from(memoryPartners.values()).filter((p) => p.verification_status === 'VERIFIED').length;
     }
-
-    const [rows] = await pool.execute('SELECT COUNT(*) as count FROM partners WHERE verification_status = "VERIFIED"');
+    const [rows] = await pool.execute("SELECT COUNT(*) as count FROM partners WHERE verification_status = 'VERIFIED'");
     return rows[0].count;
   },
 };

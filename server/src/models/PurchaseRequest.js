@@ -42,17 +42,34 @@ class PurchaseRequestModel {
     return this.formatRequest(row);
   }
 
-  static async findById(id) {
-    const row = await purchaseRepository.findById(String(id));
-    if (!row) return null;
-    const req = this.formatRequest(row);
-    req.populate = async (field) => {
-      if (field === 'furnitureId') {
-        req.furnitureId = await Furniture.findById(req.furnitureId);
-      }
-      return req;
+  static findById(id) {
+    const targetId = typeof id === 'object' && id !== null ? String(id._id || id.id) : String(id);
+    let _populateField = null;
+
+    const queryObj = {
+      populate: function (field) {
+        _populateField = field;
+        return this;
+      },
+      then: function (resolve, reject) {
+        purchaseRepository
+          .findById(targetId)
+          .then(async (row) => {
+            if (!row) return resolve(null);
+            const req = PurchaseRequestModel.formatRequest(row);
+            if (_populateField === 'furnitureId') {
+              req.furnitureId = await Furniture.findById(req.furnitureId);
+            }
+            if (_populateField === 'requesterId') {
+              req.requesterId = await User.findById(req.requesterId);
+            }
+            resolve(req);
+          })
+          .catch(reject);
+      },
     };
-    return req;
+
+    return queryObj;
   }
 
   static find(queryOptions = {}) {

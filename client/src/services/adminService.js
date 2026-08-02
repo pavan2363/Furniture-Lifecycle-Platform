@@ -84,4 +84,29 @@ export const adminService = {
     });
     return response.json();
   },
+
+  /**
+   * Get Admin Email Audit Logs
+   */
+  async getEmailLogs(token) {
+    const response = await fetch(`${ADMIN_URL}/email-logs`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return response.json();
+  },
+
+  /**
+   * Resend Failed Email Job
+   */
+  async resendEmail(id, payload, token) {
+    const response = await fetch(`${ADMIN_URL}/email-logs/${id}/resend`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    return response.json();
+  },
 };

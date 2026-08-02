@@ -6,7 +6,11 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 import authRoutes from './routes/auth.js';
 import furnitureRoutes from './routes/furniture.js';
 import purchaseRoutes from './routes/purchaseRequests.js';
@@ -19,13 +23,13 @@ import paymentRoutes from './routes/payments.js';
 import adminRoutes from './routes/admin.js';
 import swaggerRoutes from './routes/swagger.js';
 import aiRoutes from './routes/ai.js';
+import emailRoutes from './routes/email.js';
+import { verifySmtpConnection } from './config/smtp.js';
 import { initializeChatSockets } from './sockets/chatSocket.js';
 import { logger } from './utils/logger.js';
 import { initSentry, sentryErrorHandler } from './utils/sentry.js';
-import { runMigrations } from './db/migrate.js';
 import { dbService } from './services/dbService.js';
-
-dotenv.config();
+import { dbConfig } from './config/database.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -34,35 +38,16 @@ const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
 // Initialize Sentry Exception Tracking
 initSentry(app);
 
-// Startup Database Connectivity Test & Migration Runner
-const initializeDatabase = async () => {
-  await dbService.testConnection();
-  await runMigrations();
-  logger.info('🐬 MySQL Relational Database Initialization Complete!');
-};
-
-initializeDatabase();
-
-const server = http.createServer(app);
-const io = new SocketIOServer(server, {
-  cors: {
-    origin: CLIENT_ORIGIN,
-    credentials: true,
-  },
-});
-
-// Initialize Socket.IO Handlers
-initializeChatSockets(io);
-app.set('io', io);
-
-// Security Middlewares
-app.use(helmet({
-  contentSecurityPolicy: false, // Allowed for Swagger UI inline scripts
-}));
+// Core Middlewares
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(cookieParser());
 
 const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 300, // Limit each IP to 300 requests per window
+  windowMs: 15 * 60 * 1000,
+  max: 300,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -73,22 +58,34 @@ const apiLimiter = rateLimit({
 
 app.use('/api/', apiLimiter);
 
-// Core Middlewares
-app.use(cors({
-  origin: CLIENT_ORIGIN,
-  credentials: true
-}));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-app.use(cookieParser());
-
 // Winston HTTP Request Logger
 app.use((req, res, next) => {
   logger.info(`${req.method} ${req.url} - IP: ${req.ip}`);
   next();
 });
 
-// Health check endpoint
+// Database Health Check Endpoint GET /api/health/database
+app.get('/api/health/database', (req, res) => {
+  const isLive = dbService.isLiveConnected();
+  if (isLive) {
+    return res.status(200).json({
+      status: 'connected',
+      database: dbConfig.database,
+      tables: dbService.getTableCount(),
+      pool: 'active',
+    });
+  } else {
+    return res.status(503).json({
+      status: 'disconnected',
+      database: dbConfig.database,
+      tables: 0,
+      pool: 'inactive',
+      error: 'Unable to connect to MySQL. Check MYSQL_HOST, MYSQL_PORT, MYSQL_USER and MYSQL_PASSWORD.',
+    });
+  }
+});
+
+// Overall API Health Check Endpoint
 app.get('/api/health', (req, res) => {
   const memoryUsageMB = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
 
@@ -102,6 +99,8 @@ app.get('/api/health', (req, res) => {
     database: {
       type: 'MySQL',
       status: dbService.isLiveConnected() ? 'connected' : 'memory_driver',
+      name: dbConfig.database,
+      host: dbConfig.host,
     },
     memory: {
       heapUsedMB: memoryUsageMB,
@@ -130,6 +129,9 @@ app.use('/api/v1/payments', paymentRoutes);
 app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/ai', aiRoutes);
 
+// Phase 3 & 4: Email Verification Routes
+app.use('/api/v1/email', emailRoutes);
+
 // 404 Handler
 app.use((req, res) => {
   res.status(404).json({
@@ -154,17 +156,13 @@ app.use((err, req, res, next) => {
 const gracefulShutdown = async (signal) => {
   logger.info(`Received ${signal}. Initiating graceful shutdown...`);
 
-  // Close HTTP Server & WebSockets
   server.close(async () => {
     logger.info('HTTP Server & Socket.IO connections closed.');
-
-    // Close MySQL Connection Pool
     await dbService.closePool();
     logger.info('👋 Graceful shutdown complete. Exiting process.');
     process.exit(0);
   });
 
-  // Force exit after 10 seconds if shutdown hangs
   setTimeout(() => {
     logger.error('Could not close connections in time. Forcing exit.');
     process.exit(1);
@@ -174,11 +172,44 @@ const gracefulShutdown = async (signal) => {
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
-server.listen(PORT, () => {
-  logger.info(`🚀 ReHome Backend & Socket.IO listening on port ${PORT}`);
-  logger.info(`🐬 MySQL Relational Database Layer & Connection Pool Active`);
-  logger.info(`🛡️ Security: Helmet HTTP Headers & Express Rate Limiter Active`);
-  logger.info(`📡 Health Check URL: http://localhost:${PORT}/api/health`);
-  logger.info(`📖 Swagger API Docs: http://localhost:${PORT}/api/docs`);
-  logger.info(`🤖 AI Features Engine: http://localhost:${PORT}/api/v1/ai`);
+const server = http.createServer(app);
+const io = new SocketIOServer(server, {
+  cors: {
+    origin: CLIENT_ORIGIN,
+    credentials: true,
+  },
 });
+
+// Initialize Socket.IO Handlers
+initializeChatSockets(io);
+app.set('io', io);
+
+// Start Database Auto-Initialization & Express Server
+const startServer = async () => {
+  const dbResult = await dbService.testConnection();
+  await verifySmtpConnection();
+
+  server.listen(PORT, () => {
+    console.log('\n====================================');
+    console.log('Furniture Lifecycle Platform');
+    console.log('====================================');
+    if (dbResult.success) {
+      console.log('✓ MySQL Database Online');
+      console.log('✓ Database Verified');
+      console.log('✓ Tables Verified');
+      console.log('✓ Database Ready');
+    } else {
+      console.log('⚠️ MySQL Database Offline');
+      if (dbResult.error) {
+        console.log(`   Reason: ${dbResult.error.message}`);
+        if (dbResult.error.code) {
+          console.log(`   Code: ${dbResult.error.code} | Errno: ${dbResult.error.errno}`);
+        }
+      }
+    }
+    console.log('✓ Express Server Running');
+    console.log('====================================\n');
+  });
+};
+
+startServer();

@@ -42,6 +42,17 @@ export const protect = async (req, res, next) => {
       });
     }
 
+    // Mandatory Email Verification Gating
+    const isVerified = Boolean(user.isVerified !== undefined ? user.isVerified : user.is_verified);
+    if (!isVerified && user.role !== 'ADMIN') {
+      return res.status(403).json({
+        success: false,
+        requiresVerification: true,
+        email: user.email,
+        message: 'Unauthorized: Email verification required before accessing platform features.',
+      });
+    }
+
     req.user = user;
 
     // Attach partner profile if exists

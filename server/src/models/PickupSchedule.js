@@ -1,118 +1,103 @@
-import { pool, isInMemoryRelational, memoryDb, generateUUID } from '../db/mysql.js';
+import { pool, generateUUID } from '../db/mysql.js';
 
 class PickupScheduleModel {
-  static formatPickup(row) {
-    if (!row) return null;
+  static async create(data) {
+    const id = generateUUID();
+    const now = new Date();
+
+    const furnitureId = typeof data.furnitureId === 'object' ? String(data.furnitureId._id || data.furnitureId.id) : String(data.furnitureId);
+    const requesterId = typeof data.requesterId === 'object' ? String(data.requesterId._id || data.requesterId.id) : String(data.requesterId);
+    const partnerId = data.partnerId ? (typeof data.partnerId === 'object' ? String(data.partnerId._id || data.partnerId.id) : String(data.partnerId)) : null;
+
+    const row = {
+      id,
+      furniture_id: furnitureId,
+      requester_id: requesterId,
+      partner_id: partnerId,
+      pickup_date: data.pickupDate || new Date().toISOString().split('T')[0],
+      time_slot: data.timeSlot || 'MORNING_9_12',
+      status: data.status || 'SCHEDULED',
+      manifest_url: data.manifestUrl || null,
+      tax_receipt_url: data.taxReceiptUrl || null,
+      notes: data.notes || '',
+      created_at: now,
+      updated_at: now,
+    };
+
+    const query = `
+      INSERT INTO pickup_schedules (id, furniture_id, requester_id, partner_id, pickup_date, time_slot, status, manifest_url, tax_receipt_url, notes, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `;
+    await pool.execute(query, [
+      row.id,
+      row.furniture_id,
+      row.requester_id,
+      row.partner_id,
+      row.pickup_date,
+      row.time_slot,
+      row.status,
+      row.manifest_url,
+      row.tax_receipt_url,
+      row.notes,
+      row.created_at,
+      row.updated_at,
+    ]);
+
     return {
-      _id: row.id,
-      id: row.id,
-      furnitureId: row.furniture_id,
-      requesterId: row.requester_id,
-      partnerId: row.partner_id,
+      _id: id,
+      id,
+      furnitureId,
+      requesterId,
+      partnerId,
       pickupDate: row.pickup_date,
       timeSlot: row.time_slot,
       status: row.status,
       manifestUrl: row.manifest_url,
       taxReceiptUrl: row.tax_receipt_url,
       notes: row.notes,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      save: async function () {
-        if (isInMemoryRelational) {
-          const item = memoryDb.pickup_schedules.get(row.id);
-          if (item) {
-            item.status = this.status;
-            item.manifest_url = this.manifestUrl;
-            item.tax_receipt_url = this.taxReceiptUrl;
-          }
-          return this;
-        }
-
-        await pool.execute(
-          'UPDATE pickup_schedules SET status = ?, manifest_url = ?, tax_receipt_url = ?, updated_at = NOW() WHERE id = ?',
-          [this.status, this.manifestUrl || null, this.taxReceiptUrl || null, row.id]
-        );
-        return this;
-      },
+      createdAt: now,
+      updatedAt: now,
     };
   }
 
-  static async create(data) {
-    const id = data._id || data.id || generateUUID();
-    const now = new Date();
-    const row = {
-      id,
-      furniture_id: String(data.furnitureId || data.furniture_id),
-      requester_id: String(data.requesterId || data.requester_id),
-      partner_id: data.partnerId ? String(data.partnerId) : null,
-      pickup_date: data.pickupDate || now,
-      time_slot: data.timeSlot || 'MORNING_9_12',
-      status: data.status || 'SCHEDULED',
-      manifest_url: data.manifestUrl || null,
-      tax_receipt_url: data.taxReceiptUrl || null,
-      notes: data.notes || null,
-      created_at: now,
-      updated_at: now,
-    };
+  static async findOne(query = {}) {
+    const whereClauses = [];
+    const values = [];
 
-    if (isInMemoryRelational) {
-      memoryDb.pickup_schedules.set(id, row);
-      return this.formatPickup(row);
+    if (query.furnitureId) {
+      whereClauses.push('furniture_id = ?');
+      values.push(typeof query.furnitureId === 'object' ? String(query.furnitureId._id || query.furnitureId.id) : String(query.furnitureId));
+    }
+    if (query.status) {
+      whereClauses.push('status = ?');
+      values.push(query.status);
     }
 
-    await pool.execute(
-      'INSERT INTO pickup_schedules (id, furniture_id, requester_id, partner_id, pickup_date, time_slot, status, manifest_url, tax_receipt_url, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [row.id, row.furniture_id, row.requester_id, row.partner_id, row.pickup_date, row.time_slot, row.status, row.manifest_url, row.tax_receipt_url, row.notes, row.created_at, row.updated_at]
+    if (whereClauses.length === 0) return null;
+
+    const [rows] = await pool.execute(
+      `SELECT * FROM pickup_schedules WHERE ${whereClauses.join(' AND ')} ORDER BY created_at DESC LIMIT 1`,
+      values
     );
 
-    return this.formatPickup(row);
-  }
+    if (rows.length === 0) return null;
+    const r = rows[0];
 
-  static async findById(id) {
-    if (isInMemoryRelational) {
-      return this.formatPickup(memoryDb.pickup_schedules.get(String(id)));
-    }
-    const [rows] = await pool.execute('SELECT * FROM pickup_schedules WHERE id = ?', [String(id)]);
-    return this.formatPickup(rows[0]);
-  }
-
-  static find(query = {}) {
-    const executor = async () => {
-      if (isInMemoryRelational) {
-        const list = [];
-        for (const p of memoryDb.pickup_schedules.values()) {
-          if (query.furnitureId && p.furniture_id === String(query.furnitureId)) list.push(p);
-          else if (query.requesterId && p.requester_id === String(query.requesterId)) list.push(p);
-        }
-        return list.map((p) => this.formatPickup(p));
-      }
-
-      let sql = 'SELECT * FROM pickup_schedules WHERE 1=1';
-      const vals = [];
-      if (query.furnitureId) {
-        sql += ' AND furniture_id = ?';
-        vals.push(String(query.furnitureId));
-      }
-      if (query.requesterId) {
-        sql += ' AND requester_id = ?';
-        vals.push(String(query.requesterId));
-      }
-      sql += ' ORDER BY created_at DESC';
-
-      const [rows] = await pool.execute(sql, vals);
-      return rows.map((p) => this.formatPickup(p));
+    return {
+      _id: r.id,
+      id: r.id,
+      furnitureId: r.furniture_id,
+      requesterId: r.requester_id,
+      partnerId: r.partner_id,
+      pickupDate: r.pickup_date,
+      timeSlot: r.time_slot,
+      status: r.status,
+      manifestUrl: r.manifest_url,
+      taxReceiptUrl: r.tax_receipt_url,
+      notes: r.notes,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
     };
-
-    const queryObj = {
-      sort: function () {
-        return this;
-      },
-      then: function (resolve, reject) {
-        executor().then(resolve).catch(reject);
-      },
-    };
-
-    return queryObj;
   }
 }
 

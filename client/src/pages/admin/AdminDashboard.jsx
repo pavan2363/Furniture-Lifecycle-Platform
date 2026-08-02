@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { adminService } from '../../services/adminService';
-import { ShieldCheck, ShieldAlert, Users, Leaf, Trash2, CheckCircle2, AlertTriangle, FileText, BarChart3, Lock, Unlock } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, Users, Leaf, Trash2, CheckCircle2, AlertTriangle, FileText, BarChart3, Lock, Unlock, Mail, RefreshCw } from 'lucide-react';
 
 export default function AdminDashboard() {
   const { token } = useAuth();
@@ -11,6 +11,7 @@ export default function AdminDashboard() {
   const [analytics, setAnalytics] = useState(null);
   const [listings, setListings] = useState([]);
   const [users, setUsers] = useState([]);
+  const [emailLogs, setEmailLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState('');
 
@@ -40,6 +41,11 @@ export default function AdminDashboard() {
     } else if (activeTab === 'users') {
       adminService.getUsers(authToken).then((res) => {
         if (res.success) setUsers(res.data);
+        setLoading(false);
+      });
+    } else if (activeTab === 'email_logs') {
+      adminService.getEmailLogs(authToken).then((res) => {
+        if (res.success) setEmailLogs(res.data);
         setLoading(false);
       });
     }
@@ -84,6 +90,14 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleResendEmail = async (log) => {
+    const res = await adminService.resendEmail(log.id, { recipient: log.recipient, subject: log.subject, template: log.template }, authToken);
+    if (res.success) {
+      setStatusMsg(`Email re-enqueued for ${log.recipient}!`);
+      loadData();
+    }
+  };
+
   return (
     <div className="min-h-screen bg-stone-950 text-stone-100 py-12 px-6">
       <div className="max-w-7xl mx-auto space-y-8">
@@ -98,7 +112,7 @@ export default function AdminDashboard() {
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex items-center gap-2 bg-stone-900/90 p-1.5 rounded-xl border border-stone-800 text-xs">
+          <div className="flex flex-wrap items-center gap-2 bg-stone-900/90 p-1.5 rounded-xl border border-stone-800 text-xs">
             <button
               onClick={() => setActiveTab('accreditation')}
               className={`px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
@@ -130,6 +144,14 @@ export default function AdminDashboard() {
               }`}
             >
               User Governance
+            </button>
+            <button
+              onClick={() => setActiveTab('email_logs')}
+              className={`px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
+                activeTab === 'email_logs' ? 'bg-cyan-500 text-stone-950' : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              Email Delivery Logs
             </button>
           </div>
         </div>
@@ -201,130 +223,91 @@ export default function AdminDashboard() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               <div className="glass-panel p-6 rounded-2xl border border-emerald-500/30 space-y-2">
-                <span className="text-xs font-semibold text-emerald-400 uppercase">Landfill Weight Diverted</span>
-                <p className="text-3xl font-black text-stone-50">{analytics.totalLandfillDivertedTonnes} <span className="text-lg font-normal text-stone-400">Tonnes</span></p>
-                <p className="text-xs text-stone-500">{analytics.totalLandfillDivertedKg} kg exact landfill diversion</p>
+                <span className="text-xs font-semibold text-emerald-400 uppercase">Total Platform Users</span>
+                <p className="text-3xl font-black text-stone-50">{analytics.totalUsers}</p>
               </div>
 
               <div className="glass-panel p-6 rounded-2xl border border-emerald-500/30 space-y-2">
-                <span className="text-xs font-semibold text-emerald-400 uppercase">Est. CO2 Emissions Saved</span>
-                <p className="text-3xl font-black text-stone-50">{analytics.totalCo2SavedKg} <span className="text-lg font-normal text-stone-400">kg CO2</span></p>
-                <p className="text-xs text-stone-500">Based on material displacement factors</p>
+                <span className="text-xs font-semibold text-emerald-400 uppercase">Verified Partners</span>
+                <p className="text-3xl font-black text-stone-50">{analytics.verifiedPartners}</p>
               </div>
 
               <div className="glass-panel p-6 rounded-2xl border border-blue-500/30 space-y-2">
-                <span className="text-xs font-semibold text-blue-400 uppercase">Transaction Completion Rate</span>
-                <p className="text-3xl font-black text-stone-50">{analytics.completionRatePercent}%</p>
-                <p className="text-xs text-stone-500">{analytics.completedCount} of {analytics.totalListings} listings completed</p>
+                <span className="text-xs font-semibold text-blue-400 uppercase">Total Active Listings</span>
+                <p className="text-3xl font-black text-stone-50">{analytics.totalListings}</p>
               </div>
 
               <div className="glass-panel p-6 rounded-2xl border border-purple-500/30 space-y-2">
-                <span className="text-xs font-semibold text-purple-400 uppercase">Completed Channel Breakdown</span>
+                <span className="text-xs font-semibold text-purple-400 uppercase">Channel Breakdown</span>
                 <div className="text-xs space-y-1 text-stone-300 pt-1">
-                  <div>Sell: <span className="font-bold text-stone-100">{analytics.completedChannelCount.SELL}</span></div>
-                  <div>Donate: <span className="font-bold text-emerald-400">{analytics.completedChannelCount.DONATE}</span></div>
-                  <div>Recycle: <span className="font-bold text-blue-400">{analytics.completedChannelCount.RECYCLE}</span></div>
-                  <div>Dispose: <span className="font-bold text-purple-400">{analytics.completedChannelCount.DISPOSE}</span></div>
+                  <div>Sell: <span className="font-bold text-stone-100">{analytics.channelBreakdown?.SELL}</span></div>
+                  <div>Donate: <span className="font-bold text-emerald-400">{analytics.channelBreakdown?.DONATE}</span></div>
+                  <div>Recycle: <span className="font-bold text-blue-400">{analytics.channelBreakdown?.RECYCLE}</span></div>
+                  <div>Dispose: <span className="font-bold text-purple-400">{analytics.channelBreakdown?.DISPOSE}</span></div>
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* TAB 3: Listing Moderation */}
-        {activeTab === 'moderation' && (
+        {/* TAB 5: Email Delivery Logs */}
+        {activeTab === 'email_logs' && (
           <div className="space-y-6">
-            <h2 className="text-xl font-bold text-stone-100">Listing Moderation Queue</h2>
-            <div className="divide-y divide-stone-800 glass-panel rounded-2xl border border-stone-800 overflow-hidden">
-              {listings.map((item) => (
-                <div key={item._id} className="p-4 flex items-center justify-between gap-4 hover:bg-stone-900/40">
-                  <div className="flex items-center gap-3">
-                    <img src={item.images[0]} alt={item.title} className="w-12 h-12 rounded-lg object-cover bg-stone-900" />
-                    <div>
-                      <h4 className="font-bold text-sm text-stone-100">{item.title}</h4>
-                      <span className="text-xs text-stone-400">{item.category} • {item.actionType} • Status: {item.status}</span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => handleModerateListing(item._id, 'FLAG')}
-                      className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-400 font-semibold text-xs border border-stone-700 cursor-pointer"
-                    >
-                      Flag Draft
-                    </button>
-                    <button
-                      onClick={() => handleModerateListing(item._id, 'DELETE')}
-                      className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 font-semibold text-xs border border-rose-500/30 cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: User Governance */}
-        {activeTab === 'users' && (
-          <div className="space-y-6">
-            <h2 className="text-xl font-bold text-stone-100">User Account Governance</h2>
-            <div className="divide-y divide-stone-800 glass-panel rounded-2xl border border-stone-800 overflow-hidden">
-              {users.map((u) => (
-                <div key={u._id} className="p-4 flex items-center justify-between gap-4 hover:bg-stone-900/40">
-                  <div>
-                    <h4 className="font-bold text-sm text-stone-100">{u.name}</h4>
-                    <span className="text-xs text-stone-400">{u.email} • Role: {u.role}</span>
-                  </div>
-
-                  <button
-                    onClick={() => handleToggleUserSuspension(u._id)}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      u.isSuspended
-                        ? 'bg-emerald-500 text-stone-950'
-                        : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                    }`}
-                  >
-                    {u.isSuspended ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                    <span>{u.isSuspended ? 'Reinstate Account' : 'Suspend Account'}</span>
-                  </button>
-                </div>
-              ))}
-            </div>
+            <h2 className="text-xl font-bold text-stone-100">Email & Notification Delivery Audit Trail</h2>
+            {loading ? (
+              <div className="text-center py-12 text-stone-400 animate-pulse">Loading email logs...</div>
+            ) : emailLogs.length === 0 ? (
+              <div className="text-center py-16 glass-panel rounded-2xl border border-stone-800 text-stone-400">
+                No email delivery log records found.
+              </div>
+            ) : (
+              <div className="glass-panel rounded-2xl border border-stone-800 overflow-hidden">
+                <table className="w-full text-left text-xs text-stone-300">
+                  <thead className="bg-stone-900 border-b border-stone-800 text-stone-400 uppercase font-semibold">
+                    <tr>
+                      <th className="p-4">Recipient</th>
+                      <th className="p-4">Subject</th>
+                      <th className="p-4">Template</th>
+                      <th className="p-4">Status</th>
+                      <th className="p-4">Timestamp</th>
+                      <th className="p-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-800/60">
+                    {emailLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-stone-900/40">
+                        <td className="p-4 font-mono">{log.recipient}</td>
+                        <td className="p-4 font-medium text-stone-100">{log.subject}</td>
+                        <td className="p-4">
+                          <span className="px-2 py-0.5 rounded bg-stone-800 border border-stone-700 text-[10px] font-bold">
+                            {log.template}
+                          </span>
+                        </td>
+                        <td className="p-4">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            log.status === 'SENT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                          }`}>
+                            {log.status}
+                          </span>
+                        </td>
+                        <td className="p-4 text-stone-400">{new Date(log.sent_at).toLocaleString()}</td>
+                        <td className="p-4 text-right">
+                          <button
+                            onClick={() => handleResendEmail(log)}
+                            className="px-3 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-semibold border border-stone-700 inline-flex items-center gap-1"
+                          >
+                            <RefreshCw className="w-3 h-3" /> Resend
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>
-
-      {/* Rejection Modal */}
-      {rejectPartnerId && (
-        <div className="fixed inset-0 bg-stone-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass-panel max-w-md w-full p-6 rounded-2xl border border-rose-500/30 space-y-4">
-            <h3 className="text-lg font-bold text-stone-50">Reject Accreditation Application</h3>
-            <textarea
-              rows={3}
-              placeholder="Enter rejection reason for partner notification..."
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-stone-900 border border-stone-800 text-stone-100 text-sm focus:outline-none"
-            />
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setRejectPartnerId(null)}
-                className="flex-1 py-2 rounded-xl bg-stone-900 text-stone-300 font-semibold text-xs border border-stone-800 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleRejectPartner}
-                className="flex-1 py-2 rounded-xl bg-rose-500 text-stone-950 font-bold text-xs cursor-pointer"
-              >
-                Confirm Rejection
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

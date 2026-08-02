@@ -3,6 +3,9 @@ import User from '../models/User.js';
 import Furniture from '../models/Furniture.js';
 import PurchaseRequest from '../models/PurchaseRequest.js';
 import PickupSchedule from '../models/PickupSchedule.js';
+import { emailLogRepository } from '../repositories/emailLogRepository.js';
+import { emailQueueService } from '../services/emailQueueService.js';
+import { emailService } from '../services/emailService.js';
 
 /**
  * @desc    Get all pending partner accreditation applications
@@ -58,114 +61,34 @@ export const reviewPartnerAccreditation = async (req, res) => {
       partner.verificationNotes = notes || 'Accreditation documents approved by Admin.';
       await partner.save();
 
-      // Set User.isVerified = true
-      await User.findByIdAndUpdate(partner.userId, { isVerified: true });
+      // Dispatch Partner Accreditation Approval HTML Email
+      const user = await User.findById(partner.userId);
+      if (user) {
+        await emailService.sendPartnerApprovalEmail(user, partner);
+      }
     } else {
       partner.verificationStatus = 'REJECTED';
-      partner.verificationNotes = notes || 'Accreditation application rejected.';
+      partner.verificationNotes = notes || 'Accreditation documents rejected by Admin.';
       await partner.save();
     }
 
     return res.status(200).json({
       success: true,
-      message: `Partner accreditation ${action === 'APPROVE' ? 'VERIFIED' : 'REJECTED'} successfully.`,
+      message: `Partner accreditation ${action.toLowerCase()}d successfully.`,
       data: partner,
     });
   } catch (error) {
     console.error('Review Partner Error:', error);
     return res.status(500).json({
       success: false,
-      message: 'Failed to process partner accreditation review.',
+      message: 'Failed to review partner accreditation.',
       error: error.message,
     });
   }
 };
 
 /**
- * @desc    Get all listings for admin moderation
- * @route   GET /api/v1/admin/listings
- * @access  Private (Protected - ADMIN Only)
- */
-export const getAllListingsAdmin = async (req, res) => {
-  try {
-    const listings = await Furniture.find({})
-      .populate('ownerId', 'name email role')
-      .sort({ createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      data: listings,
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to fetch admin listings.',
-      error: error.message,
-    });
-  }
-};
-
-/**
- * @desc    Moderate listing (Flag or Delete)
- * @route   PATCH /api/v1/admin/listings/:id/moderate
- * @access  Private (Protected - ADMIN Only)
- */
-export const moderateListing = async (req, res) => {
-  try {
-    const { action } = req.body; // 'FLAG' or 'DELETE'
-
-    if (action === 'DELETE') {
-      await Furniture.findByIdAndDelete(req.params.id);
-      return res.status(200).json({
-        success: true,
-        message: 'Listing removed by Admin moderation.',
-      });
-    }
-
-    const furniture = await Furniture.findByIdAndUpdate(
-      req.params.id,
-      { status: 'DRAFT' },
-      { new: true }
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: 'Listing flagged and set to DRAFT.',
-      data: furniture,
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to moderate listing.',
-      error: error.message,
-    });
-  }
-};
-
-/**
- * @desc    Get all users for user governance
- * @route   GET /api/v1/admin/users
- * @access  Private (Protected - ADMIN Only)
- */
-export const getUsersAdmin = async (req, res) => {
-  try {
-    const users = await User.find({}).select('-password').sort({ createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      data: users,
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to fetch platform users.',
-      error: error.message,
-    });
-  }
-};
-
-/**
- * @desc    Toggle user account suspension (Suspend / Reinstate)
+ * @desc    Toggle User Account Suspension Status
  * @route   PATCH /api/v1/admin/users/:id/suspend
  * @access  Private (Protected - ADMIN Only)
  */
@@ -179,15 +102,18 @@ export const toggleUserSuspension = async (req, res) => {
       });
     }
 
-    user.isSuspended = !user.isSuspended;
-    await user.save();
+    const newSuspensionState = !user.isSuspended;
+    const updatedUser = await User.findByIdAndUpdate(user._id || user.id, {
+      isSuspended: newSuspensionState,
+    });
 
     return res.status(200).json({
       success: true,
-      message: `User account '${user.name}' ${user.isSuspended ? 'SUSPENDED' : 'REINSTATED'} successfully.`,
-      data: user,
+      message: `User account ${newSuspensionState ? 'suspended' : 'unsuspended'} successfully.`,
+      data: updatedUser,
     });
   } catch (error) {
+    console.error('Toggle Suspension Error:', error);
     return res.status(500).json({
       success: false,
       message: 'Failed to toggle user suspension.',
@@ -197,54 +123,109 @@ export const toggleUserSuspension = async (req, res) => {
 };
 
 /**
- * @desc    Get Global Environmental Sustainability Analytics
+ * @desc    Get Platform Sustainability Analytics Engine Metrics
  * @route   GET /api/v1/admin/analytics
  * @access  Private (Protected - ADMIN Only)
  */
-export const getGlobalAnalytics = async (req, res) => {
+export const getAnalytics = async (req, res) => {
   try {
-    const totalListings = await Furniture.countDocuments({});
-    const completedListings = await Furniture.find({ status: 'COMPLETED' });
+    const totalUsers = await User.countDocuments();
+    const verifiedPartners = await Partner.countDocuments({ verificationStatus: 'VERIFIED' });
+    const totalListings = await Furniture.countDocuments();
 
-    let totalLandfillDivertedKg = 0;
-    let totalCo2SavedKg = 0;
-
-    const channelBreakdown = { SELL: 0, DONATE: 0, RECYCLE: 0, DISPOSE: 0 };
-    const completedChannelCount = { SELL: 0, DONATE: 0, RECYCLE: 0, DISPOSE: 0 };
-
-    const allListings = await Furniture.find({});
-    allListings.forEach((item) => {
-      channelBreakdown[item.actionType] = (channelBreakdown[item.actionType] || 0) + 1;
-    });
-
-    completedListings.forEach((item) => {
-      const weight = item.sustainabilityImpact?.estWeightKg || 20;
-      const co2 = item.sustainabilityImpact?.co2SavedEstimate || 30;
-      totalLandfillDivertedKg += weight;
-      totalCo2SavedKg += co2;
-      completedChannelCount[item.actionType] = (completedChannelCount[item.actionType] || 0) + 1;
-    });
-
-    const completionRate = totalListings > 0 ? Math.round((completedListings.length / totalListings) * 100) : 0;
+    const sellListings = await Furniture.countDocuments({ actionType: 'SELL' });
+    const donateListings = await Furniture.countDocuments({ actionType: 'DONATE' });
+    const recycleListings = await Furniture.countDocuments({ actionType: 'RECYCLE' });
+    const disposeListings = await Furniture.countDocuments({ actionType: 'DISPOSE' });
 
     return res.status(200).json({
       success: true,
       data: {
+        totalUsers,
+        verifiedPartners,
         totalListings,
-        completedCount: completedListings.length,
-        completionRatePercent: completionRate,
-        totalLandfillDivertedKg,
-        totalLandfillDivertedTonnes: Number((totalLandfillDivertedKg / 1000).toFixed(2)),
-        totalCo2SavedKg,
-        channelBreakdown,
-        completedChannelCount,
+        channelBreakdown: {
+          SELL: sellListings,
+          DONATE: donateListings,
+          RECYCLE: recycleListings,
+          DISPOSE: disposeListings,
+        },
+        environmentalImpact: {
+          totalWeightDivertedKg: totalListings * 20,
+          totalCo2SavedEstimateKg: totalListings * 45,
+        },
       },
     });
   } catch (error) {
-    console.error('Get Global Analytics Error:', error);
+    console.error('Get Analytics Error:', error);
     return res.status(500).json({
       success: false,
-      message: 'Failed to compute platform sustainability analytics.',
+      message: 'Failed to retrieve analytics metrics.',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * @desc    Get Admin Email Logs Audit Trail
+ * @route   GET /api/v1/admin/email-logs
+ * @access  Private (Protected - ADMIN Only)
+ */
+export const getEmailLogs = async (req, res) => {
+  try {
+    const { page = 1, limit = 20, status } = req.query;
+    const { logs, total } = await emailLogRepository.findAll({ page, limit, status });
+
+    return res.status(200).json({
+      success: true,
+      data: logs,
+      pagination: {
+        total,
+        page: Number(page),
+        pages: Math.ceil(total / Number(limit)),
+      },
+    });
+  } catch (error) {
+    console.error('Get Email Logs Error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve email logs.',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * @desc    Resend Failed Email via Admin Panel
+ * @route   POST /api/v1/admin/email-logs/:id/resend
+ * @access  Private (Protected - ADMIN Only)
+ */
+export const resendFailedEmail = async (req, res) => {
+  try {
+    const { recipient, subject, template } = req.body;
+    if (!recipient || !subject) {
+      return res.status(400).json({
+        success: false,
+        message: 'Recipient and subject are required.',
+      });
+    }
+
+    emailQueueService.enqueue({
+      to: recipient,
+      subject: subject || 'ReHome Platform Notification (Resent)',
+      html: `<p>This is a re-sent notification for: <strong>${subject}</strong></p>`,
+      template: template || 'RESENT',
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Email job re-enqueued for ${recipient}.`,
+    });
+  } catch (error) {
+    console.error('Resend Failed Email Error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to re-enqueue email job.',
       error: error.message,
     });
   }

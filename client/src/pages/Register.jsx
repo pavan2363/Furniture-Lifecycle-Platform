@@ -31,11 +31,11 @@ export default function Register() {
       };
 
       const res = await register(payload);
-      if (res.success) {
-        if (role === 'NGO') navigate('/ngo');
-        else if (role === 'RECYCLER') navigate('/recycler');
-        else if (role === 'DISPOSAL_PARTNER') navigate('/disposal');
-        else navigate('/browse');
+      if (res.requiresVerification || res.success) {
+        const targetEmail = res.email || email;
+        navigate('/verify-email', {
+          state: { email: targetEmail },
+        });
       } else {
         setError(res.message || 'Registration failed.');
       }

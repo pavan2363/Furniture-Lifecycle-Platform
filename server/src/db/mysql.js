@@ -8,7 +8,5 @@ export const initMySQLDB = async () => {
 export const generateUUID = () => crypto.randomUUID();
 
 export const pool = getPool();
-export const isInMemoryRelational = !dbService.isLiveConnected();
-export const memoryDb = dbService.getMemoryStore();
 
 export { dbService };

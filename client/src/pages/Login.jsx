@@ -18,16 +18,23 @@ export default function Login() {
     try {
       const res = await login({ email, password });
       if (res.success) {
-        if (res.data.user.role === 'ADMIN') navigate('/admin');
-        else if (res.data.user.role === 'NGO') navigate('/ngo');
-        else if (res.data.user.role === 'RECYCLER') navigate('/recycler');
-        else if (res.data.user.role === 'DISPOSAL_PARTNER') navigate('/disposal');
+        if (res.data?.user?.role === 'ADMIN') navigate('/admin');
+        else if (res.data?.user?.role === 'NGO') navigate('/ngo');
+        else if (res.data?.user?.role === 'RECYCLER') navigate('/recycler');
+        else if (res.data?.user?.role === 'DISPOSAL_PARTNER') navigate('/disposal');
         else navigate('/browse');
+      } else if (res.requiresVerification) {
+        navigate(`/verify-email?email=${encodeURIComponent(email)}`);
       } else {
         setError(res.message || 'Login failed. Please check credentials.');
       }
     } catch (err) {
-      setError(err.message || 'Failed to authenticate.');
+      if (err.requiresVerification || err.response?.data?.requiresVerification) {
+        const targetEmail = err.email || err.response?.data?.email || email;
+        navigate(`/verify-email?email=${encodeURIComponent(targetEmail)}`);
+      } else {
+        setError(err.message || 'Failed to authenticate.');
+      }
     } finally {
       setSubmitting(false);
     }

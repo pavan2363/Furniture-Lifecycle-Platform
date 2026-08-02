@@ -14,7 +14,7 @@ export const AuthProvider = ({ children }) => {
       authService
         .getMe(token)
         .then((res) => {
-          if (res.success) {
+          if (res.success && res.data?.user?.isVerified) {
             setUser(res.data.user);
             setPartner(res.data.partner);
           } else {
@@ -30,7 +30,7 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (credentials) => {
     const res = await authService.login(credentials);
-    if (res.success && res.data.accessToken) {
+    if (res.success && res.data?.accessToken) {
       setToken(res.data.accessToken);
       localStorage.setItem('accessToken', res.data.accessToken);
       setUser(res.data.user);
@@ -39,15 +39,40 @@ export const AuthProvider = ({ children }) => {
     return res;
   };
 
+  /**
+   * Registration NEVER saves tokens or authenticates sessions.
+   * OTP verification is strictly required.
+   */
   const register = async (userData) => {
     const res = await authService.register(userData);
-    if (res.success && res.data.accessToken) {
-      setToken(res.data.accessToken);
-      localStorage.setItem('accessToken', res.data.accessToken);
-      setUser(res.data.user);
-      setPartner(res.data.partner);
-    }
     return res;
+  };
+
+  /**
+   * Sole location where an authenticated session is created upon successful OTP verification.
+   */
+  const verifyOtp = async (email, otp) => {
+    try {
+      const response = await fetch('http://localhost:5000/api/v1/email/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, otp }),
+      });
+      const res = await response.json();
+      if (response.ok && res.success && res.data?.accessToken) {
+        setToken(res.data.accessToken);
+        localStorage.setItem('accessToken', res.data.accessToken);
+        setUser(res.data.user);
+        setPartner(res.data.partner);
+      }
+      return { ok: response.ok, status: response.status, data: res };
+    } catch (error) {
+      return {
+        ok: false,
+        status: 500,
+        data: { message: error.message || 'Unable to connect to authentication server at http://localhost:5000.' },
+      };
+    }
   };
 
   const logout = () => {
@@ -69,6 +94,7 @@ export const AuthProvider = ({ children }) => {
         isPartnerPending: partner?.verificationStatus === 'PENDING',
         login,
         register,
+        verifyOtp,
         logout,
       }}
     >
